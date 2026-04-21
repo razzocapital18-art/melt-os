@@ -1,0 +1,270 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum WorkspaceRole {
+  owner
+  admin
+  member
+  viewer
+}
+
+enum ScanRunStatus {
+  queued
+  running
+  completed
+  failed
+}
+
+enum TriggerType {
+  manual
+  scheduled
+  api
+}
+
+enum PromptIntentType {
+  category
+  alternative
+  comparison
+  implementation
+  purchase
+}
+
+enum IssueStatus {
+  open
+  in_progress
+  resolved
+}
+
+enum AuditAction {
+  create
+  update
+  delete
+  run
+}
+
+enum SubscriptionStatus {
+  trialing
+  active
+  past_due
+  canceled
+  incomplete
+}
+
+enum BillingInterval {
+  monthly
+  yearly
+}
+
+enum OpportunityStatus {
+  open
+  in_progress
+  completed
+  dismissed
+}
+
+model User {
+  id          String                @id @default(uuid()) @db.Uuid
+  email       String                @unique
+  fullName    String?
+  createdAt   DateTime              @default(now())
+  updatedAt   DateTime              @updatedAt
+  memberships WorkspaceMembership[]
+}
+
+model Workspace {
+  id                   String                @id @default(uuid()) @db.Uuid
+  name                 String
+  slug                 String                @unique
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+  memberships          WorkspaceMembership[]
+  domains              Domain[]
+  competitors          Competitor[]
+  prompts              Prompt[]
+  scanRuns             ScanRun[]
+  answerSnapshots      AnswerSnapshot[]
+  recommendationScores RecommendationScore[]
+  issues               Issue[]
+  opportunities        Opportunity[]
+  auditEvents          AuditEvent[]
+  subscription         Subscription?
+  stripeWebhookEvents  StripeWebhookEvent[]
+}
+
+model WorkspaceMembership {
+  id          String        @id @default(uuid()) @db.Uuid
+  workspaceId String        @db.Uuid
+  userId      String        @db.Uuid
+  role        WorkspaceRole @default(member)
+  createdAt   DateTime      @default(now())
+  workspace   Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, userId])
+}
+
+model Domain {
+  id                   String                @id @default(uuid()) @db.Uuid
+  workspaceId          String                @db.Uuid
+  hostname             String
+  displayName          String
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+  workspace            Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  scanRuns             ScanRun[]
+  recommendationScores RecommendationScore[]
+
+  @@unique([workspaceId, hostname])
+}
+
+model Competitor {
+  id          String    @id @default(uuid()) @db.Uuid
+  workspaceId String    @db.Uuid
+  name        String
+  domain      String
+  createdAt   DateTime  @default(now())
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, domain])
+}
+
+model Prompt {
+  id                   String                @id @default(uuid()) @db.Uuid
+  workspaceId          String                @db.Uuid
+  text                 String
+  intentType           PromptIntentType
+  commercialValue      Int
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+  workspace            Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  recommendationScores RecommendationScore[]
+}
+
+model ScanRun {
+  id              String           @id @default(uuid()) @db.Uuid
+  workspaceId     String           @db.Uuid
+  domainId        String           @db.Uuid
+  status          ScanRunStatus
+  triggerType     TriggerType
+  startedAt       DateTime?
+  completedAt     DateTime?
+  createdAt       DateTime         @default(now())
+  workspace       Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  domain          Domain           @relation(fields: [domainId], references: [id], onDelete: Cascade)
+  answerSnapshots AnswerSnapshot[]
+}
+
+model AnswerSnapshot {
+  id          String    @id @default(uuid()) @db.Uuid
+  scanRunId   String    @db.Uuid
+  workspaceId String    @db.Uuid
+  engineKey   String
+  promptText  String
+  rawResponse String
+  createdAt   DateTime  @default(now())
+  scanRun     ScanRun   @relation(fields: [scanRunId], references: [id], onDelete: Cascade)
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+}
+
+model RecommendationScore {
+  id                  String    @id @default(uuid()) @db.Uuid
+  workspaceId         String    @db.Uuid
+  domainId            String    @db.Uuid
+  promptId            String?   @db.Uuid
+  score               Float
+  recommendationShare Float
+  confidence          Float
+  measuredAt          DateTime  @default(now())
+  workspace           Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  domain              Domain    @relation(fields: [domainId], references: [id], onDelete: Cascade)
+  prompt              Prompt?   @relation(fields: [promptId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, measuredAt])
+}
+
+model Issue {
+  id            String      @id @default(uuid()) @db.Uuid
+  workspaceId   String      @db.Uuid
+  title         String
+  description   String
+  issueType     String
+  impactScore   Int
+  effortScore   Int
+  status        IssueStatus @default(open)
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+  workspace     Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  opportunities Opportunity[]
+}
+
+model Opportunity {
+  id             String            @id @default(uuid()) @db.Uuid
+  workspaceId    String            @db.Uuid
+  issueId        String?           @db.Uuid
+  title          String
+  recommendation String
+  priorityScore  Int
+  status         OpportunityStatus @default(open)
+  completedAt    DateTime?
+  createdAt      DateTime          @default(now())
+  workspace      Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  issue          Issue?            @relation(fields: [issueId], references: [id], onDelete: SetNull)
+}
+
+
+model AuditEvent {
+  id          String      @id @default(uuid()) @db.Uuid
+  workspaceId String      @db.Uuid
+  actorUserId String?     @db.Uuid
+  action      AuditAction
+  entityType  String
+  entityId    String
+  metadata    Json?
+  createdAt   DateTime    @default(now())
+  workspace   Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+}
+
+
+model Subscription {
+  id                  String             @id @default(uuid()) @db.Uuid
+  workspaceId         String             @unique @db.Uuid
+  stripeCustomerId    String?            @unique
+  stripeSubscriptionId String?           @unique
+  planKey             String
+  status              SubscriptionStatus
+  billingInterval     BillingInterval
+  currentPeriodStart  DateTime?
+  currentPeriodEnd    DateTime?
+  cancelAtPeriodEnd   Boolean            @default(false)
+  seatLimit           Int                @default(3)
+  domainLimit         Int                @default(1)
+  scanRunMonthlyLimit Int                @default(500)
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+  workspace           Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+}
+
+model StripeWebhookEvent {
+  id             String    @id @default(uuid()) @db.Uuid
+  workspaceId    String?   @db.Uuid
+  stripeEventId  String    @unique
+  eventType      String
+  status         String
+  retryCount     Int       @default(0)
+  nextRetryAt    DateTime?
+  deadLetteredAt DateTime?
+  payload        Json
+  processedAt    DateTime?
+  failureReason  String?
+  createdAt      DateTime  @default(now())
+  workspace      Workspace? @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, createdAt])
+}
